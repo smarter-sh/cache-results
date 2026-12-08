@@ -10,8 +10,9 @@
 # commit ends in [skip ci], so it doesn't start another run.
 #
 #   ci                 the whole CI workflow (lint, tests, docs, terraform, build)
-#   release            semantic-release: version, CHANGELOG.md, tag, GitHub release
-#   dist               the sdist and wheel, built from the new tag, and checked
+#   release            semantic-release: tag and GitHub release; on main, also the
+#                      version file and CHANGELOG.md, committed before the tag
+#   dist              the sdist and wheel, built from the new tag, and checked
 #   attach             the distributions, attached to the GitHub release
 #   publish-testpypi   TestPyPI, as a rehearsal       (vars.PUBLISH_TO_TESTPYPI)
 #   verify-testpypi    install it back from TestPyPI, and check the version
@@ -19,8 +20,14 @@
 #   verify-pypi        install it back from PyPI, and check the version
 #   publish-docs       the Sphinx site of the release, to docs.cache-results.smarter.sh,
 #                      after PyPI has it (vars.PUBLISH_DOCS)
-#   merge-main         main, merged back into alpha after a release, so that alpha's next
-#                      pull request doesn't conflict on CHANGELOG.md and __version__.py
+#   merge-main         main, merged into alpha and beta after a release, so that
+#                      they have its tag and its release commit
+#
+# Only main commits release files (release.config.js). A prerelease from alpha
+# or beta tags the pushed commit as it is, and dist writes the prerelease's
+# version into __version__.py before it builds. So alpha and beta never change
+# the lines that main's release commits change, and neither merge-main nor
+# the next pull request from alpha to main can conflict on them.
 #
 # Releasing and publishing are one workflow, so that a version can't be tagged
 # on GitHub and never reach PyPI. Uploads use trusted publishing (OIDC): there
@@ -107,14 +114,11 @@ jobs:
             echo "- Next release: ${{ steps.semantic.outputs.new_release_version || 'none' }}"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Both release lines commit CHANGELOG.md and __version__.py: alpha's prereleases, and main's releases.
-  # After a release, alpha's copies differ from main's on the same lines, and its next pull request to
-  # main conflicts on them. Merging main back into alpha right away prevents that, as Smarter's Build
-  # workflow does (merge-main). Only those two files may conflict, and main's side wins for them; any
-  # other conflict is real work on both branches, so the job fails and pushes nothing.
   merge-main:
-    name: Merge main into alpha
+    name: Merge main into alpha and beta
     needs: release
+    # after a release on main, so that alpha and beta have its tag, and the next prerelease
+    # counts from it, e.g. 0.5.0-alpha.1 after 0.4.0.
     if: github.ref_name == 'main' && needs.release.outputs.published == 'true' && inputs.dry_run != true
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -123,32 +127,34 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Merge main into alpha, and push
+      - name: Merge main into alpha and beta, and push
         env:
           PAT: ${{ secrets.PAT }}
           REPOSITORY: ${{ github.repository }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          remote="https://x-access-token:${PAT}@github.com/${REPOSITORY}.git"
           # origin/main, not the commit that started this run: semantic-release has pushed its
           # release commit and tag since, and alpha must reach the tag.
-          git fetch origin main alpha
-          git checkout -B alpha origin/alpha
-          message="chore: merge main into alpha [skip ci]"
-          if ! git merge --no-ff -m "$message" origin/main; then
-            release_files="CHANGELOG.md src/cache_results/__version__.py"
-            for file in $(git diff --name-only --diff-filter=U); do
-              case " $release_files " in
-                *" $file "*) ;;
-                *) echo "::error::$file conflicts between main and alpha: merge them by hand."; exit 1 ;;
-              esac
-              # main's side: the release's version and changelog.
-              git checkout --theirs -- "$file"
-              git add -- "$file"
-            done
-            git commit --no-edit
-          fi
-          git push "https://x-access-token:${PAT}@github.com/${REPOSITORY}.git" alpha
+          git fetch origin main
+          for branch in alpha beta; do
+            if ! git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+              echo "No $branch branch."
+              continue
+            fi
+            git fetch origin "$branch"
+            git checkout -B "$branch" "origin/$branch"
+            # A plain merge: alpha and beta never change the release files, so a conflict here is
+            # a conflict in the code, which a person must resolve. It fails the job rather than
+            # choosing a side.
+            if ! git merge --no-ff -m "chore: merge main into $branch [skip ci]" origin/main; then
+              git merge --abort
+              echo "::error::main does not merge cleanly into $branch. Merge it by hand."
+              exit 1
+            fi
+            git push "$remote" "HEAD:refs/heads/$branch"
+          done
 
   dist:
     name: Build distributions
@@ -166,6 +172,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
+      - name: Write the release's version
+        env:
+          RELEASE: ${{ needs.release.outputs.version }}
+        # main's tag already has it. A prerelease's tag doesn't: only main commits it.
+        run: scripts/write_version.sh "$RELEASE"
       - name: Build and check the distributions
         run: |
           pip install build twine packaging
@@ -176,7 +187,7 @@ jobs:
         env:
           RELEASE: ${{ needs.release.outputs.version }}
         run: |
-          # semantic-release wrote the release's version into the tagged __version__.py.
+          # the version that the build read, from __version__.py, must be the release's.
           grep -qx "__version__ = \"$RELEASE\"" src/cache_results/__version__.py \
             || { echo "::error::src/cache_results/__version__.py is not $RELEASE"; exit 1; }
           PY_VERSION=$(python -c "import sys; from packaging.version import Version; print(Version(sys.argv[1]))" "$RELEASE")
