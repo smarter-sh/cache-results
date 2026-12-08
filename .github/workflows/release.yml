@@ -148,7 +148,7 @@ jobs:
             # A plain merge: alpha and beta never change the release files, so a conflict here is
             # a conflict in the code, which a person must resolve. It fails the job rather than
             # choosing a side.
-            if ! git merge --no-ff -m "chore: merge main into $branch [skip ci]" origin/main; then
+            if ! git merge --no-ff -m "chore: merge main into $branch" origin/main; then
               git merge --abort
               echo "::error::main does not merge cleanly into $branch. Merge it by hand."
               exit 1
