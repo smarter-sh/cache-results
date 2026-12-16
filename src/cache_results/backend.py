@@ -26,13 +26,15 @@ without a change to the project's settings (:mod:`cache_results.conf`).
 The first time a process uses the cache, it writes and reads a test key in it,
 and logs an error if it can't: then every cached function would run uncached.
 That check is made once per process for each cache, synchronously, also when an
-``async`` function is the first to use it.
+``async`` function is the first to use it. Each check uses a key of its own, so
+that processes that check the same cache at once don't disturb each other.
 """
 
 import hashlib
 import json
 import logging
 import threading
+import uuid
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -53,9 +55,10 @@ LOGGER_PREFIX = f"{__name__}.results_cache()"
 """
 
 CHECK_KEY = "cache_results.backend.check"
-"""The key that the first use of a cache writes and reads back.
+"""The start of the key that the first use of a cache writes and reads back.
 
-The backend adds its own ``KEY_PREFIX``.
+Each check adds a random suffix, so that no other process can read or delete
+its key. The backend adds its own ``KEY_PREFIX``.
 """
 
 CHECK_TIMEOUT = 5
@@ -138,15 +141,20 @@ def check_cache(cache: "BaseCache") -> bool:
     """
     Write and read a test key in a cache, and log an error if it can't be done.
 
+    The key is :data:`CHECK_KEY` and a random suffix, so that a check made by
+    another process at the same moment can't delete it before it is read back.
+
     :param cache: The cache.
     :type cache: django.core.cache.backends.base.BaseCache
     :return: True if the test value was read back.
     :rtype: bool
     """
+    suffix = uuid.uuid4().hex
+    key = f"{CHECK_KEY}.{suffix}"
     try:
-        cache.set(CHECK_KEY, "ready", timeout=CHECK_TIMEOUT)
-        value = cache.get(CHECK_KEY)
-        cache.delete(CHECK_KEY)
+        cache.set(key, "ready", timeout=CHECK_TIMEOUT)
+        value = cache.get(key)
+        cache.delete(key)
     except Exception as e:  # pylint: disable=broad-exception-caught
         # only the exception's class: its message can name the cache's host.
         logger.error(
