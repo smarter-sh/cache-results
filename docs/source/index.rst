@@ -113,6 +113,14 @@ Features
    project/license
    adr
 
+.. toctree::
+   :maxdepth: 1
+   :caption: Related Documentation
+
+   Smarter Platform <https://docs.smarter.sh/>
+   Smarter Python SDK <https://docs.smarter-python.smarter.sh/>
+   smarter-types <https://docs.smarter-types.smarter.sh/>
+
 Indices
 -------
 
