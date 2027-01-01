@@ -3,6 +3,7 @@
 import json
 import os
 import threading
+import uuid
 from unittest.mock import patch
 
 from django.core.cache import caches
@@ -123,12 +124,35 @@ class TestCheckCache(SimpleTestCase):
     """Check_cache() writes and reads a test key, and logs an error when every cached function would run uncached."""
 
     def test_a_working_cache(self):
-        """The test key is written, read back and deleted."""
+        """The check's own test key is written, read back and deleted."""
         cache = create_cache(OWN_CACHE)
-        with self.assertLogs("cache_results.backend", "DEBUG") as logs:
-            self.assertTrue(check_cache(cache))
+        fixed = uuid.UUID(int=15)
+        with patch.object(backend.uuid, "uuid4", return_value=fixed):
+            with self.assertLogs("cache_results.backend", "DEBUG") as logs:
+                self.assertTrue(check_cache(cache))
         self.assertIn("is ready", "\n".join(logs.output))
+        self.assertIsNone(cache.get(f"{CHECK_KEY}.{fixed.hex}"))
         self.assertIsNone(cache.get(CHECK_KEY))
+
+    def test_two_checks_at_once(self):
+        """A check made between another check's write and read, as by another process, makes neither fail."""
+        cache = create_cache(OWN_CACHE)
+        real_get = LocMemCache.get
+        state = {"inside": False}
+        inner_results = []
+
+        def get_after_another_check(this, key, default=None, version=None):
+            if not state["inside"]:
+                state["inside"] = True
+                inner_result = check_cache(this)
+                inner_results.append(inner_result)
+            return real_get(this, key, default, version)
+
+        with patch.object(LocMemCache, "get", autospec=True, side_effect=get_after_another_check):
+            with self.assertNoLogs("cache_results.backend", "ERROR"):
+                outer_result = check_cache(cache)
+        self.assertTrue(outer_result)
+        self.assertEqual(inner_results, [True])
 
     def test_a_cache_that_refuses(self):
         """A refused write is an error that names the exception's class, never its message, which can name the host."""
