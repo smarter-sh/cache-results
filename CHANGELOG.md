@@ -1,3 +1,10 @@
+## [0.4.1](https://github.com/smarter-sh/cache-results/compare/v0.4.0...v0.4.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **backend:** give each cache check a test key of its own ([35177a6](https://github.com/smarter-sh/cache-results/commit/35177a625771f95d76c23c818a19a7195b9f308e)), closes [#15](https://github.com/smarter-sh/cache-results/issues/15) [#14](https://github.com/smarter-sh/cache-results/issues/14)
+
 # [0.4.0](https://github.com/smarter-sh/cache-results/compare/v0.3.0...v0.4.0) (2026-11-27)
 
 
