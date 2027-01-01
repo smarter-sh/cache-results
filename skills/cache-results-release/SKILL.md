@@ -43,10 +43,18 @@ commits since the last tag (`cache-results-git-commits`):
 
 - `fix` and `perf` make a patch release, `feat` a minor one, a
   `BREAKING CHANGE:` footer a major one. Other types make none.
-- It writes the version into `src/cache_results/__version__.py` (which
-  `pyproject.toml` reads, through hatchling), updates `CHANGELOG.md`, commits
-  both as `chore(release): <version> [skip ci]`, tags `v<version>`, and
-  publishes a GitHub release.
+- On `main`, it writes the version into `src/cache_results/__version__.py`
+  (`scripts/write_version.sh`, which `pyproject.toml` reads, through
+  hatchling), updates `CHANGELOG.md`, commits both as
+  `chore(release): <version> [skip ci]`, tags `v<version>`, and publishes a
+  GitHub release.
+- **Only `main` commits release files.** A prerelease from `alpha` or `beta`
+  tags the pushed commit as it is, and the `dist` job writes its version before
+  it builds. `release.config.js` leaves out the changelog and git plugins on
+  any branch but `main`. If both branches committed `__version__.py` and
+  `CHANGELOG.md`, each release on `main` and each prerelease on `alpha` would
+  change the same lines, and every pull request from `alpha` to `main` would
+  conflict on them. Don't add a release commit back to prereleases (ADR-012).
 - **Never edit `__version__.py` or `CHANGELOG.md` by hand**, and never write a
   `chore(release)` commit.
 - `main` makes releases. `alpha` and `beta` make prereleases, e.g.
@@ -74,8 +82,9 @@ gh run watch
    is released unless it passes.
 2. `release`: semantic-release, as above. A dry run stops here, and the run's
    summary shows the last and next versions.
-3. `dist`: checks out the new tag, builds, `twine check --strict`, and fails
-   unless `__version__.py` is the release, and `dist/` holds exactly one wheel
+3. `dist`: checks out the new tag, writes the release's version into
+   `__version__.py` (a prerelease's tag doesn't have it), builds,
+   `twine check --strict`, and fails unless `__version__.py` is the release, and `dist/` holds exactly one wheel
    and one sdist of it, named with the PEP 440 spelling (`0.2.0-alpha.1` is
    `0.2.0a1`).
 4. `attach`: uploads the distributions to the GitHub release.
@@ -99,6 +108,11 @@ gh run watch
    role in `terraform/docs/github_actions.tf`, which only that environment can
    assume and which can only sync the bucket and invalidate the distribution.
    So the site always documents what PyPI serves, and prereleases never reach it.
+8. `merge-main`: after a release on `main`, merges `main` into `alpha` and
+   `beta` (when it exists) with a plain merge, so that they have its tag (the
+   next prerelease counts from it) and its release commit. It can't conflict
+   on the release files, which only `main` changes. A conflict in the code
+   fails the job, for a person to resolve: it never picks a side.
 
 - Releasing and publishing are **one workflow**, so that a tagged release
   can't miss PyPI. Don't split them.
